@@ -394,6 +394,11 @@ protected:
     const sl::SensorsData & sens_data, const rclcpp::Time & ts_mag,
     size_t imu_MagSubCount);
   void publishHealthStatus();
+  /*! \brief True if the grabbed frame is torn: a USB camera lost data in the
+   * frame before, and this frame starts at a wrong offset. The SDK image
+   * validity check does not see it.
+   */
+  bool isTornFrame();
   /*! \brief Read the camera health status and cache it, so that both the
    * health status topic and the diagnostic updater use the same values
    * without querying the SDK from two different threads.
@@ -1217,6 +1222,8 @@ private:
   sl::Mat mMatLeftGray, mMatLeftRawGray;
   sl::Mat mMatRightGray, mMatRightRawGray;
   sl::Mat mMatDepth, mMatDepthImage, mMatDispMap, mMatDispImg, mMatConf;
+  sl::Mat mMatTornCheck;  // full size left unrectified image of each grab, for isTornFrame()
+  uint64_t mTornFrameCount = 0;  // torn frames dropped since the start
 
   float mMinDepth = 0.0f;
   float mMaxDepth = 0.0f;

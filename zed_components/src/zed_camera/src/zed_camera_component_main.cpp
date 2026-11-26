@@ -6127,6 +6127,18 @@ void ZedCamera::threadFunc_zedGrab()
       }
       // <---- Grab errors?
 
+      // ----> Torn frame?
+      // A torn USB frame has a shifted image and a wrong depth: publish nothing of it
+      if (!mSvoMode && !mSimMode && isTornFrame()) {
+        mTornFrameCount++;
+        rclcpp::Clock steady_clock(RCL_STEADY_TIME);
+        RCLCPP_WARN_STREAM_THROTTLE(
+          get_logger(), steady_clock, 1000.0,
+          "Dropped a torn frame (USB data loss): " << mTornFrameCount << " torn frames since the start.");
+        continue;
+      }
+      // <---- Torn frame?
+
       if (mCamDisconn.stop()) {
         RCLCPP_INFO(get_logger(), "Camera reconnected.");
       }
@@ -12041,6 +12053,31 @@ void ZedCamera::readHealthStatus()
 #if (ZED_SDK_MAJOR_VERSION * 10 + ZED_SDK_MINOR_VERSION) >= 55
   mHealthDuplicatedImage.store(status.duplicated_image);
 #endif
+}
+
+// A USB ZED camera sends the left and right images side by side in one UVC frame. When the USB link loses data
+// in a frame, the kernel marks that short frame as an error and the SDK drops it. The next frame comes at full
+// length with no error mark, but its first bytes are zeros and the rest is shifted: the left image has a seam and
+// a part of the right image, and the depth is wrong. The SDK image validity check does not detect this frame.
+// A YUV pixel of zeros gives the colour (B, G, R) = (0, 135, 0), and a real image row never has only this colour.
+// So the frame is torn when the first row of the left unrectified image (the buffer start) has only this colour.
+// From Positronic-Robotics/positronic PR #1159 (SLCamera._grab_frame).
+bool ZedCamera::isTornFrame()
+{
+  if (mZed->retrieveImage(mMatTornCheck, sl::VIEW::LEFT_UNRECTIFIED, sl::MEM::CPU) != sl::ERROR_CODE::SUCCESS) {
+    return false;
+  }
+
+  constexpr int kZeroFillGreen = 135;
+  constexpr int kTolerance = 4;  // [colour steps] around the zero fill colour
+  const sl::uchar4 * first_row = mMatTornCheck.getPtr<sl::uchar4>(sl::MEM::CPU);  // B, G, R, A
+  for (size_t column = 0; column < mMatTornCheck.getWidth(); ++column) {
+    const sl::uchar4 & pixel = first_row[column];
+    if (pixel.x > kTolerance || std::abs(pixel.y - kZeroFillGreen) > kTolerance || pixel.z > kTolerance) {
+      return false;
+    }
+  }
+  return true;
 }
 
 void ZedCamera::publishHealthStatus()
